@@ -91,18 +91,27 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function calculatePrice(category, driveType, km = 3.0) {
+const ADMIN_FEE = 10000; // Mandatory Rp 10.000 OtoCall platform admin fee
+
+function calculatePriceBreakdown(category, driveType, km = 3.0) {
   let base = 100000, perKm = 12000;
+  const requiresFlatbed = category === "TowAssistance" && (driveType || "").toUpperCase() === "AWD";
   if (category === "TowAssistance") {
-    const awd = (driveType || "").toUpperCase() === "AWD";
-    base = awd ? 275000 : 195000;
-    perKm = awd ? 25000 : 18000;
+    base = requiresFlatbed ? 275000 : 195000;
+    perKm = requiresFlatbed ? 25000 : 18000;
   } else if (category === "RoadsideRescue") {
     base = 95000; perKm = 10000;
   } else if (category === "HomeService") {
     base = 150000; perKm = 10000;
   }
-  return Math.round(base + Math.max(1, km) * perKm);
+  const serviceFee = Math.round(base + Math.max(1, km) * perKm);
+  const adminFee = ADMIN_FEE;
+  const total = serviceFee + adminFee;
+  return { serviceFee, adminFee, total, requiresFlatbed };
+}
+
+function calculatePrice(category, driveType, km = 3.0) {
+  return calculatePriceBreakdown(category, driveType, km).total;
 }
 
 // ---------- Google Sheets Sync Layer ----------
@@ -231,7 +240,7 @@ async function handleLogin(e) {
   const password = document.getElementById("loginPass").value;
   await pullFromSheets(true);
   const found = state.users.find(u => String(u.username).toLowerCase() === username.toLowerCase() && String(u.password) === password);
-  if (!found) return showAuthErr("Invalid username or password. Try a demo account below or register!");
+  if (!found) return showAuthErr("Invalid username or password. Please check your credentials or register a new account.");
   completeLogin(found);
 }
 
@@ -256,11 +265,6 @@ async function handleRegister(e) {
   await postToSheets({ action: "register", user: newUser });
   toast("Account created & saved!");
   completeLogin(newUser);
-}
-
-function quickDemoLogin(username) {
-  const u = state.users.find(x => x.username === username) || state.users[0];
-  completeLogin(u);
 }
 
 function completeLogin(user) {
@@ -403,7 +407,27 @@ function renderCustomerView() {
     </div>`;
 }
 
-// Request Configuration Bottom Sheet
+// Request Configuration Bottom Sheet (Searchable Indonesian Car Catalog + Custom Vehicle + 10K Admin Fee)
+let selectedReqCar = { label: "Toyota Avanza (2022–2026)", drive: "FWD", plate: "", isCustom: false };
+
+function getCombinedCarList() {
+  const saved = (state.vehicles || []).map(v => ({
+    label: `${v.makeModel}${v.licensePlate ? " • " + v.licensePlate : ""}`,
+    makeModel: v.makeModel,
+    drive: v.driveType || "FWD",
+    plate: v.licensePlate || "",
+    isSaved: true
+  }));
+  const catalog = (window.INDONESIA_CARS || []).map(c => ({
+    label: `${c.make} ${c.model}`,
+    makeModel: `${c.make} ${c.model}`,
+    drive: c.drive,
+    plate: "",
+    isSaved: false
+  }));
+  return [...saved, ...catalog];
+}
+
 function openRequestDrawer(category) {
   const subOptions = {
     TowAssistance: ["Flatbed Tow (AWD Auto-Selected)", "Wheel-Lift Tow", "Accident Recovery Tow"],
@@ -411,9 +435,10 @@ function openRequestDrawer(category) {
     HomeService: ["Emergency Electrical Fault", "Burst Pipe / Plumbing", "24/7 Home Locksmith"]
   }[category] || ["General Emergency"];
 
-  const vehOpts = state.vehicles.map(v =>
-    `<option value="${v.id}" data-drive="${v.driveType}">${v.makeModel} (${v.driveType}) — ${v.licensePlate}</option>`
-  ).join("");
+  const firstVeh = state.vehicles[0];
+  selectedReqCar = firstVeh
+    ? { label: firstVeh.makeModel, drive: firstVeh.driveType, plate: firstVeh.licensePlate || "", isCustom: false }
+    : { label: "Toyota Avanza (2022–2026)", drive: "FWD", plate: "", isCustom: false };
 
   const html = `
     <div class="card-header">
@@ -426,19 +451,50 @@ function openRequestDrawer(category) {
     </div>
     ${category !== "HomeService" ? `
     <div class="form-group">
-      <label>Select Vehicle (Auto-Selects Flatbed for AWD)</label>
-      <select id="reqVeh" onchange="updatePricePreview('${category}')">${vehOpts}</select>
+      <label>Search Vehicle (150+ Indonesia Cars or Custom Input)</label>
+      <div class="car-combo">
+        <input id="carSearchInput" type="text" placeholder="Search e.g. Avanza, Brio, Pajero, BYD Seal, WRX..." value="${selectedReqCar.label}"
+          onfocus="renderCarDropdown('${category}')" oninput="renderCarDropdown('${category}')" autocomplete="off" />
+        <div id="carDropdown" class="car-dropdown hidden"></div>
+      </div>
+      <div id="carSelectedPill" class="car-selected-pill">
+        <span id="carSelText">🚗 ${selectedReqCar.label}</span>
+        <span id="carSelDrive" class="badge ${selectedReqCar.drive === "AWD" ? "Searching" : "Assigned"}">${selectedReqCar.drive}</span>
+      </div>
+    </div>
+    <div id="customCarBox" class="card hidden" style="padding:12px;margin-bottom:12px;background:#0a1120">
+      <div style="font-size:11px;font-weight:800;color:var(--cyan);margin-bottom:8px">CUSTOM VEHICLE INPUT</div>
+      <div class="form-group" style="margin-bottom:8px">
+        <label>Car Make &amp; Model</label>
+        <input id="customCarModel" type="text" placeholder="e.g. 2005 Toyota Kijang Kapsul" oninput="syncCustomCar('${category}')" />
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="form-group" style="margin-bottom:0">
+          <label>License Plate (Optional)</label>
+          <input id="customCarPlate" type="text" placeholder="B 1234 XYZ" oninput="syncCustomCar('${category}')" />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label>Drive Type</label>
+          <select id="customCarDrive" onchange="syncCustomCar('${category}')">
+            <option value="FWD">FWD</option>
+            <option value="RWD">RWD</option>
+            <option value="AWD">AWD (Flatbed)</option>
+          </select>
+        </div>
+      </div>
     </div>` : ""}
     <div class="form-group">
       <label>Pickup Address</label>
       <input id="reqAddr" type="text" value="${userCoords.label}" />
     </div>
-    <div class="price-banner">
-      <div>
-        <div style="font-size:11px;color:var(--muted);font-weight:700">UPFRONT PRICE PREVIEW</div>
-        <div id="truckHint" style="font-size:12px;color:var(--sky);font-weight:700"></div>
+    <div class="price-breakdown">
+      <div id="truckHint" style="font-size:12px;color:var(--sky);font-weight:800;margin-bottom:8px"></div>
+      <div class="price-row"><span>Service &amp; Distance Fee (est. 3 km)</span><span id="svcFeeVal">Rp 0</span></div>
+      <div class="price-row"><span>OtoCall Admin Fee</span><span id="adminFeeVal">Rp 10.000</span></div>
+      <div class="price-row total">
+        <span>TOTAL UPFRONT PRICE</span>
+        <span id="priceVal" class="price-amount">Rp 0</span>
       </div>
-      <div id="priceVal" class="price-amount">Rp 0</div>
     </div>
     <button class="btn full success" onclick="confirmAndDispatch('${category}')">Confirm &amp; Dispatch (&lt;3s Match)</button>
   `;
@@ -446,26 +502,104 @@ function openRequestDrawer(category) {
   updatePricePreview(category);
 }
 
+function renderCarDropdown(category) {
+  const input = document.getElementById("carSearchInput");
+  const dd = document.getElementById("carDropdown");
+  if (!input || !dd) return;
+  const q = input.value.trim().toLowerCase();
+  const list = getCombinedCarList();
+  const filtered = q
+    ? list.filter(c => c.label.toLowerCase().includes(q) || c.drive.toLowerCase().includes(q)).slice(0, 40)
+    : list.slice(0, 40);
+
+  const customRow = `
+    <div class="car-option car-option-custom" onclick="enableCustomCarMode('${category}')">
+      <span>+ Input Custom Vehicle${q ? `: "${input.value.trim()}"` : ""}</span>
+      <span class="badge Assigned">Custom</span>
+    </div>`;
+
+  const rows = filtered.map(c => {
+    const safeLabel = c.makeModel.replace(/'/g, "\\'");
+    const safePlate = (c.plate || "").replace(/'/g, "\\'");
+    return `
+      <div class="car-option" onclick="selectCarFromCombo('${safeLabel}','${c.drive}','${safePlate}','${category}')">
+        <span>${c.isSaved ? "⭐ " : ""}${c.label}</span>
+        <span class="badge ${c.drive === "AWD" ? "Searching" : "Assigned"}">${c.drive}</span>
+      </div>`;
+  }).join("");
+
+  dd.innerHTML = customRow + (rows || `<div class="car-option" style="color:var(--muted)">No exact match — click "+ Input Custom Vehicle" above.</div>`);
+  dd.classList.remove("hidden");
+}
+
+function selectCarFromCombo(makeModel, drive, plate, category) {
+  selectedReqCar = { label: makeModel, drive, plate, isCustom: false };
+  document.getElementById("carSearchInput").value = makeModel;
+  document.getElementById("carDropdown").classList.add("hidden");
+  document.getElementById("customCarBox").classList.add("hidden");
+  document.getElementById("carSelText").textContent = `🚗 ${makeModel}${plate ? " (" + plate + ")" : ""}`;
+  const badge = document.getElementById("carSelDrive");
+  badge.textContent = drive;
+  badge.className = "badge " + (drive === "AWD" ? "Searching" : "Assigned");
+  updatePricePreview(category);
+}
+
+function enableCustomCarMode(category) {
+  const q = document.getElementById("carSearchInput").value.trim();
+  document.getElementById("carDropdown").classList.add("hidden");
+  document.getElementById("customCarBox").classList.remove("hidden");
+  const modelInput = document.getElementById("customCarModel");
+  if (q && !modelInput.value) modelInput.value = q;
+  selectedReqCar.isCustom = true;
+  syncCustomCar(category);
+}
+
+function syncCustomCar(category) {
+  const model = document.getElementById("customCarModel")?.value.trim() || "Custom Vehicle";
+  const plate = document.getElementById("customCarPlate")?.value.trim() || "";
+  const drive = document.getElementById("customCarDrive")?.value || "FWD";
+  selectedReqCar = { label: model, drive, plate, isCustom: true };
+  document.getElementById("carSelText").textContent = `🚗 ${model}${plate ? " (" + plate + ")" : ""}`;
+  const badge = document.getElementById("carSelDrive");
+  badge.textContent = drive;
+  badge.className = "badge " + (drive === "AWD" ? "Searching" : "Assigned");
+  updatePricePreview(category);
+}
+
 function updatePricePreview(category) {
-  const vehEl = document.getElementById("reqVeh");
-  const drive = vehEl ? (vehEl.selectedOptions[0]?.dataset.drive || "FWD") : "FWD";
-  const price = calculatePrice(category, drive, 3.0);
-  document.getElementById("priceVal").textContent = fmtIDR(price);
+  const drive = category === "HomeService" ? "FWD" : (selectedReqCar.drive || "FWD");
+  const b = calculatePriceBreakdown(category, drive, 3.0);
+  const svcEl = document.getElementById("svcFeeVal");
+  const admEl = document.getElementById("adminFeeVal");
+  if (svcEl) svcEl.textContent = fmtIDR(b.serviceFee);
+  if (admEl) admEl.textContent = fmtIDR(b.adminFee);
+  document.getElementById("priceVal").textContent = fmtIDR(b.total);
   const hint = document.getElementById("truckHint");
   if (category === "TowAssistance") {
-    hint.textContent = drive === "AWD" ? "AWD Detected → Hydraulic Flatbed Enforced" : "FWD/RWD → Standard Wheel-Lift Eligible";
+    hint.textContent = b.requiresFlatbed
+      ? "AWD Detected → Hydraulic Flatbed Enforced (+ Rp 10.000 Admin Fee)"
+      : "FWD/RWD → Standard Wheel-Lift Eligible (+ Rp 10.000 Admin Fee)";
   } else {
-    hint.textContent = "Nearest Specialist • Est. 3.0 km";
+    hint.textContent = "Nearest Specialist • Est. 3.0 km (+ Rp 10.000 Admin Fee)";
   }
 }
 
 async function confirmAndDispatch(category) {
   const subService = document.getElementById("reqSub").value;
   const addr = document.getElementById("reqAddr").value.trim() || userCoords.label;
-  const vehEl = document.getElementById("reqVeh");
-  const veh = vehEl ? state.vehicles.find(v => v.id === vehEl.value) : null;
-  const drive = veh ? veh.driveType : "FWD";
-  const price = calculatePrice(category, drive, 3.0);
+  const drive = category === "HomeService" ? "FWD" : (selectedReqCar.drive || "FWD");
+  const breakdown = calculatePriceBreakdown(category, drive, 3.0);
+  const price = breakdown.total;
+
+  // If user typed a custom vehicle, save it to their vehicle list & Google Sheets too
+  if (category !== "HomeService" && selectedReqCar.isCustom && selectedReqCar.label) {
+    const exists = state.vehicles.some(v => v.makeModel.toLowerCase() === selectedReqCar.label.toLowerCase());
+    if (!exists) {
+      const nv = { id: "v-" + Date.now(), ownerUsername: currentUser.username, makeModel: selectedReqCar.label, licensePlate: selectedReqCar.plate || "", driveType: drive };
+      state.vehicles.push(nv);
+      postToSheets({ action: "upsertVehicle", vehicle: nv });
+    }
+  }
 
   // Smart Match (<3s Haversine nearest available provider)
   const avail = state.users.filter(u => u.roleType === "Provider" && u.isAvailable);
@@ -482,7 +616,7 @@ async function confirmAndDispatch(category) {
     customerUsername: currentUser.username,
     providerUsername: best ? best.username : "",
     providerName: best ? best.fullName : "",
-    vehicleLabel: veh ? `${veh.makeModel} (${veh.driveType})` : "Home Residence",
+    vehicleLabel: category === "HomeService" ? "Home Residence" : `${selectedReqCar.label} (${drive})`,
     category, subService,
     status: best ? "Assigned" : "Searching",
     pickupLat: userCoords.lat, pickupLng: userCoords.lng, addressLabel: addr,
@@ -533,9 +667,13 @@ function openReceiptModal(id) {
       <div><strong>Vehicle:</strong> ${req.vehicleLabel}</div>
       <div><strong>Provider:</strong> ${req.providerName || "Unassigned"}</div>
     </div>
-    <div class="price-banner">
-      <span style="font-size:12px;color:var(--muted);font-weight:700">CASHLESS TOTAL</span>
-      <span class="price-amount">${fmtIDR(req.estimatedPrice)}</span>
+    <div class="price-breakdown">
+      <div class="price-row"><span>Service Subtotal</span><span>${fmtIDR(Math.max(0, Number(req.estimatedPrice || 0) - ADMIN_FEE))}</span></div>
+      <div class="price-row"><span>OtoCall Admin Fee</span><span>${fmtIDR(ADMIN_FEE)}</span></div>
+      <div class="price-row total">
+        <span>CASHLESS TOTAL</span>
+        <span class="price-amount">${fmtIDR(req.estimatedPrice)}</span>
+      </div>
     </div>
     <div class="section-kicker">Synced Field Proofs (${proofs.length})</div>
     ${proofs.length ? proofs.map(p => `
@@ -837,14 +975,41 @@ function openAddVehicleModal() {
       <h3 class="card-title">Add Vehicle Profile</h3>
       <button class="btn sm secondary" onclick="closeModal()">✕</button>
     </div>
-    <div class="form-group"><label>Make &amp; Model</label><input id="vModel" placeholder="e.g. 2024 Toyota GR Yaris" /></div>
+    <div class="form-group">
+      <label>Search Indonesia Car List or Type Your Own</label>
+      <div class="car-combo">
+        <input id="vModel" placeholder="Search e.g. Avanza, Brio, Fortuner, BYD Seal..." onfocus="renderAddVehDropdown()" oninput="renderAddVehDropdown()" autocomplete="off" />
+        <div id="vModelDd" class="car-dropdown hidden"></div>
+      </div>
+    </div>
     <div class="form-group"><label>License Plate</label><input id="vPlate" placeholder="e.g. B 2024 GRY" /></div>
     <div class="form-group">
       <label>Drive Type</label>
-      <select id="vDrive"><option value="AWD">AWD (Forces Flatbed Tow)</option><option value="FWD">FWD</option><option value="RWD">RWD</option></select>
+      <select id="vDrive"><option value="FWD">FWD</option><option value="RWD">RWD</option><option value="AWD">AWD (Forces Flatbed Tow)</option></select>
     </div>
     <button class="btn full success" onclick="saveNewVehicle()">Save Vehicle</button>
   `);
+}
+
+function renderAddVehDropdown() {
+  const input = document.getElementById("vModel");
+  const dd = document.getElementById("vModelDd");
+  if (!input || !dd) return;
+  const q = input.value.trim().toLowerCase();
+  const list = (window.INDONESIA_CARS || []);
+  const matches = q ? list.filter(c => `${c.make} ${c.model}`.toLowerCase().includes(q)).slice(0, 35) : list.slice(0, 35);
+  dd.innerHTML = matches.map(c => {
+    const lbl = `${c.make} ${c.model}`;
+    const safe = lbl.replace(/'/g, "\\'");
+    return `<div class="car-option" onclick="pickAddVeh('${safe}','${c.drive}')"><span>${lbl}</span><span class="badge ${c.drive === "AWD" ? "Searching" : "Assigned"}">${c.drive}</span></div>`;
+  }).join("") || `<div class="car-option" style="color:var(--cyan)" onclick="document.getElementById('vModelDd').classList.add('hidden')">Use custom: "${input.value.trim()}"</div>`;
+  dd.classList.remove("hidden");
+}
+
+function pickAddVeh(lbl, drive) {
+  document.getElementById("vModel").value = lbl;
+  document.getElementById("vDrive").value = drive;
+  document.getElementById("vModelDd").classList.add("hidden");
 }
 
 async function saveNewVehicle() {
