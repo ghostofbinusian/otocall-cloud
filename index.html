@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#080c14" />
+  <title>OtoCall — 24/7 Emergency Roadside, Tow &amp; Home Rescue</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- AUTH SCREEN (LOGIN & REGISTER) -->
+  <section id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand-lockup hero">
+        <div class="brand-bolt-wrap">
+          <svg width="110" height="122" viewBox="0 0 110 122" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="boltLight" x1="20" y1="6" x2="90" y2="112" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#00f2ff"/>
+                <stop offset="48%" stop-color="#0ea5e9"/>
+                <stop offset="100%" stop-color="#1d4ed8"/>
+              </linearGradient>
+              <linearGradient id="boltShade" x1="55" y1="10" x2="40" y2="118" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38bdf8"/>
+                <stop offset="60%" stop-color="#2563eb"/>
+                <stop offset="100%" stop-color="#1e3a8a"/>
+              </linearGradient>
+              <filter id="boltGlow" x="-25%" y="-20%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="7" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+            <g filter="url(#boltGlow)">
+              <polygon points="56,6 92,6 64,52 94,52 28,118 46,66 18,66" fill="url(#boltLight)"/>
+              <polygon points="56,6 72,6 49,54 72,54 28,118 46,66 18,66" fill="url(#boltShade)" opacity="0.65"/>
+            </g>
+          </svg>
+        </div>
+        <div class="brand-wordmark">OTOCALL</div>
+      </div>
+      <p class="auth-sub">24/7 Roadside Rescue • AWD Flatbed Tow • Home Services</p>
+
+      <div class="auth-tabs">
+        <button id="tabLogin" class="auth-tab active" onclick="switchAuthTab('login')">Sign In</button>
+        <button id="tabRegister" class="auth-tab" onclick="switchAuthTab('register')">Register</button>
+      </div>
+
+      <div id="authError" class="auth-err hidden"></div>
+
+      <!-- Login Form -->
+      <form id="loginForm" onsubmit="handleLogin(event)">
+        <div class="form-group">
+          <label>Username</label>
+          <input id="loginUser" type="text" placeholder="e.g. budi.customer" required autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input id="loginPass" type="password" placeholder="Enter password" required autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn full">Sign In to OtoCall</button>
+      </form>
+
+      <!-- Register Form -->
+      <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
+        <div class="form-group">
+          <label>Full Name</label>
+          <input id="regName" type="text" placeholder="Your full name" required />
+        </div>
+        <div class="form-group">
+          <label>Username</label>
+          <input id="regUser" type="text" placeholder="Choose a username" required />
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input id="regPass" type="password" placeholder="Create password" required />
+        </div>
+        <div class="form-group">
+          <label>Phone Number</label>
+          <input id="regPhone" type="tel" placeholder="+62-812-xxxx-xxxx" required />
+        </div>
+        <div class="form-group">
+          <label>Account Role</label>
+          <select id="regRole" onchange="toggleSpecialtyField()">
+            <option value="Customer">Customer (Request Rescue)</option>
+            <option value="Provider">Provider (Tow / Roadside / Home Tech)</option>
+            <option value="Dispatcher">Dispatcher (Command Center)</option>
+          </select>
+        </div>
+        <div id="regSpecWrap" class="form-group hidden">
+          <label>Provider Specialty</label>
+          <select id="regSpec">
+            <option value="TowFlatbed">Tow Flatbed (AWD)</option>
+            <option value="TowWheelLift">Tow Wheel-Lift</option>
+            <option value="Roadside">Roadside Rescue</option>
+            <option value="HomeElectrical">Home Electrical</option>
+            <option value="HomePlumbing">Home Plumbing</option>
+            <option value="HomeLocksmith">Home Locksmith</option>
+          </select>
+        </div>
+        <button type="submit" class="btn full success">Create OtoCall Account</button>
+      </form>
+
+      <div class="demo-divider">Instant Demo Accounts</div>
+      <div class="demo-pills">
+        <button class="demo-pill" onclick="quickDemoLogin('budi.customer')">Customer<br/>Budi</button>
+        <button class="demo-pill" onclick="quickDemoLogin('rizky.flatbed')">Provider<br/>Rizky</button>
+        <button class="demo-pill" onclick="quickDemoLogin('siti.admin')">Command<br/>Siti</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN APP SHELL -->
+  <div id="appShell" class="hidden">
+    <header class="app-topbar">
+      <div class="brand-lockup compact">
+        <svg width="26" height="30" viewBox="0 0 110 122" fill="none">
+          <defs>
+            <linearGradient id="boltSmall" x1="20" y1="6" x2="90" y2="112" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#00f2ff"/>
+              <stop offset="55%" stop-color="#0ea5e9"/>
+              <stop offset="100%" stop-color="#1d4ed8"/>
+            </linearGradient>
+          </defs>
+          <polygon points="56,6 92,6 64,52 94,52 28,118 46,66 18,66" fill="url(#boltSmall)"/>
+        </svg>
+        <span class="brand-wordmark">OTOCALL</span>
+      </div>
+
+      <div class="topbar-right">
+        <button id="syncChip" class="status-chip local" onclick="openSheetsModal()">
+          <span class="dot"></span>
+          <span id="syncChipLabel">Sheets Sync</span>
+        </button>
+        <button id="offlineBtn" class="status-chip" onclick="toggleOfflineMode()">
+          <span id="offlineLabel">Online</span>
+        </button>
+        <button class="btn secondary sm" onclick="logout()">Sign Out</button>
+      </div>
+    </header>
+
+    <main id="appMain" class="app-main"></main>
+
+    <nav class="bottom-nav">
+      <button class="nav-item active" id="nav-customer" onclick="setView('customer')">
+        <span class="nav-icon">🚨</span><span>Customer</span>
+      </button>
+      <button class="nav-item" id="nav-provider" onclick="setView('provider')">
+        <span class="nav-icon">🚛</span><span>Provider</span>
+      </button>
+      <button class="nav-item" id="nav-command" onclick="setView('command')">
+        <span class="nav-icon">📡</span><span>Command</span>
+      </button>
+      <button class="nav-item" id="nav-profile" onclick="setView('profile')">
+        <span class="nav-icon">👤</span><span>Profile</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL CONTAINER -->
+  <div id="modalRoot" class="modal-backdrop hidden" onclick="closeModalOnBackdrop(event)">
+    <div id="modalSheet" class="modal-sheet"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
